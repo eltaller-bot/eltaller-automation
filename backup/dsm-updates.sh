@@ -7,6 +7,9 @@
 set -eu
 
 out=/volume2/docker/eltaller/homeassistant/.dsm-updates.json
+# HA can put a link in its own folder. Root must not write through one, so write
+# in a folder that only root can open, and move the file.
+new=/volume2/docker/dsm-config/dsm-updates.json
 version() { sed -n "s/^$1=\"\(.*\)\"/\1/p" /etc/VERSION; }
 
 dsm="$(version productversion)-$(version buildnumber)"
@@ -24,5 +27,5 @@ done | jq -s add)"
 
 jq -n --argjson checked "$(date +%s)" --arg dsm "$dsm" --arg check "$check" \
   --argjson updates "$updates" --argjson packages "$packages" \
-  '{checked: $checked, dsm: $dsm, dsm_check: $check, updates: $updates, packages: $packages}' >"$out.new"
-mv "$out.new" "$out"
+  '{checked: $checked, dsm: $dsm, dsm_check: $check, updates: $updates, packages: $packages}' >"$new"
+mv -T "$new" "$out"
