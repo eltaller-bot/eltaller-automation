@@ -1,0 +1,395 @@
+diff --git a/homeassistant/custom_components/meross_lan/climate.py b/homeassistant/custom_components/meross_lan/climate.py
+index bc78cbe..57e7e55 100644
+--- a/homeassistant/custom_components/meross_lan/climate.py
++++ b/homeassistant/custom_components/meross_lan/climate.py
+@@ -22,11 +22,11 @@ if TYPE_CHECKING:
+ class MtsClimate(ParserEntity, climate.ClimateEntity):
+ 
+     class Preset(enum.StrEnum):
+-        CUSTOM = "custom"
++        NONE = climate.PRESET_NONE
++        """No setpoint preset: the HVAC mode selects manual or schedule."""
+         COMFORT = climate.PRESET_COMFORT
+         SLEEP = climate.PRESET_SLEEP
+         AWAY = climate.PRESET_AWAY
+-        AUTO = "auto"
+ 
+     class AdjustNumber(NumberParser):
+ 
+@@ -368,7 +368,7 @@ class MtsClimate(ParserEntity, climate.ClimateEntity):
+     SET_TEMP_FORCE_MANUAL_MODE = True
+     """Determines the behavior of async_set_temperature."""
+     # HA core entity attributes:
+-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
++    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
+     _attr_preset_modes = list(Preset)
+     _attr_supported_features = (
+         climate.ClimateEntityFeature.PRESET_MODE
+@@ -520,7 +520,11 @@ class MtsClimate(ParserEntity, climate.ClimateEntity):
+         await self.async_request_onoff(1)
+ 
+     async def async_set_preset_mode(self, preset_mode: str):
+-        mode = reverse_lookup(self.MTS_MODE_TO_PRESET_MAP, preset_mode)
++        if preset_mode == self.preset_mode:
++            # Keep the device mode so that 'none' does not leave a schedule.
++            mode = self._mts_mode
++        else:
++            mode = reverse_lookup(self.MTS_MODE_TO_PRESET_MAP, preset_mode)
+         if mode is not None:
+             await self.async_request_preset(mode)
+ 
+diff --git a/homeassistant/custom_components/meross_lan/devices/hub/mts.py b/homeassistant/custom_components/meross_lan/devices/hub/mts.py
+index bcbdf37..bf9c7ce 100644
+--- a/homeassistant/custom_components/meross_lan/devices/hub/mts.py
++++ b/homeassistant/custom_components/meross_lan/devices/hub/mts.py
+@@ -46,11 +46,11 @@ class mts100(SubDevice, MtsClimate):
+     # MtsClimate class attributes
+     SCHEDULE_NS = mn_h.Appliance_Hub_Mts100_ScheduleB
+     MTS_MODE_TO_PRESET_MAP = {
+-        mc.MTS100_MODE_CUSTOM: MtsClimate.Preset.CUSTOM,
++        mc.MTS100_MODE_CUSTOM: MtsClimate.Preset.NONE,
+         mc.MTS100_MODE_HEAT: MtsClimate.Preset.COMFORT,
+         mc.MTS100_MODE_COOL: MtsClimate.Preset.SLEEP,
+         mc.MTS100_MODE_ECO: MtsClimate.Preset.AWAY,
+-        mc.MTS100_MODE_AUTO: MtsClimate.Preset.AUTO,
++        mc.MTS100_MODE_AUTO: MtsClimate.Preset.NONE,
+     }
+     # when setting target temp we'll set an appropriate payload key
+     # for the mts100 depending on current 'preset' mode.
+@@ -95,7 +95,11 @@ class mts100(SubDevice, MtsClimate):
+     def flush_state(self, /):
+         self.preset_mode = self.MTS_MODE_TO_PRESET_MAP.get(self._mts_mode)
+         if self._mts_onoff:
+-            self.hvac_mode = MtsClimate.HVACMode.HEAT
++            self.hvac_mode = (
++                MtsClimate.HVACMode.AUTO
++                if self._mts_mode == mc.MTS100_MODE_AUTO
++                else MtsClimate.HVACMode.HEAT
++            )
+             if self.switch_patch_hvacaction.is_on:
+                 # locally compute the state of the valve ignoring what's being
+                 # reported in self._mts_active (see #331)
+@@ -118,6 +122,19 @@ class mts100(SubDevice, MtsClimate):
+             self.hvac_action = MtsClimate.HVACAction.OFF
+         MtsClimate.flush_state(self)
+ 
++    @override
++    async def async_set_hvac_mode(self, hvac_mode: MtsClimate.HVACMode):
++        if hvac_mode == MtsClimate.HVACMode.OFF:
++            await self.async_request_onoff(0)
++            return
++        if hvac_mode == MtsClimate.HVACMode.AUTO:
++            await self.async_request_preset(mc.MTS100_MODE_AUTO)
++            return
++        if self._mts_mode == mc.MTS100_MODE_AUTO:
++            await self.async_request_preset(mc.MTS100_MODE_CUSTOM)
++            return
++        await self.async_request_onoff(1)
++
+     async def async_set_temperature(self, **kwargs):
+         if (
+             self.SET_TEMP_FORCE_MANUAL_MODE and self._mts_mode != mc.MTS100_MODE_CUSTOM
+diff --git a/homeassistant/custom_components/meross_lan/devices/thermostat/__init__.py b/homeassistant/custom_components/meross_lan/devices/thermostat/__init__.py
+index 2270084..5799dc7 100644
+--- a/homeassistant/custom_components/meross_lan/devices/thermostat/__init__.py
++++ b/homeassistant/custom_components/meross_lan/devices/thermostat/__init__.py
+@@ -224,10 +224,12 @@ class MtsSummerMode(SwitchParser):
+         mc.MTS200_SUMMERMODE_HEAT: [
+             MtsClimate.HVACMode.OFF,
+             MtsClimate.HVACMode.HEAT,
++            MtsClimate.HVACMode.AUTO,
+         ],
+         mc.MTS200_SUMMERMODE_COOL: [
+             MtsClimate.HVACMode.OFF,
+             MtsClimate.HVACMode.COOL,
++            MtsClimate.HVACMode.AUTO,
+         ],
+     }
+     _attr_name = "Summer mode"
+diff --git a/homeassistant/custom_components/meross_lan/devices/thermostat/mts200.py b/homeassistant/custom_components/meross_lan/devices/thermostat/mts200.py
+index 10bf475..2c56ad5 100644
+--- a/homeassistant/custom_components/meross_lan/devices/thermostat/mts200.py
++++ b/homeassistant/custom_components/meross_lan/devices/thermostat/mts200.py
+@@ -15,11 +15,11 @@ class Mts200Climate(MtsThermostatClimate):
+     # MtsClimate class attributes
+     SCHEDULE_NS = mn_t.Appliance_Control_Thermostat_Schedule
+     MTS_MODE_TO_PRESET_MAP = {
+-        mc.MTS200_MODE_MANUAL: MtsThermostatClimate.Preset.CUSTOM,
++        mc.MTS200_MODE_MANUAL: MtsThermostatClimate.Preset.NONE,
+         mc.MTS200_MODE_HEAT: MtsThermostatClimate.Preset.COMFORT,
+         mc.MTS200_MODE_COOL: MtsThermostatClimate.Preset.SLEEP,
+         mc.MTS200_MODE_ECO: MtsThermostatClimate.Preset.AWAY,
+-        mc.MTS200_MODE_AUTO: MtsThermostatClimate.Preset.AUTO,
++        mc.MTS200_MODE_AUTO: MtsThermostatClimate.Preset.NONE,
+     }
+     MTS_MODE_TO_TEMPERATUREKEY_MAP = {
+         k: MtsThermostatClimate.SetPointNumber.KeyValue(v)
+@@ -30,11 +30,16 @@ class Mts200Climate(MtsThermostatClimate):
+     def flush_state(self, /):
+         self.preset_mode = self.MTS_MODE_TO_PRESET_MAP.get(self._mts_mode)
+         if self._mts_onoff:
+-            self.hvac_mode = self.hvac_modes[1]
++            physical_hvac_mode = self.hvac_modes[1]
++            self.hvac_mode = (
++                MtsThermostatClimate.HVACMode.AUTO
++                if self._mts_mode == mc.MTS200_MODE_AUTO
++                else physical_hvac_mode
++            )
+             self.hvac_action = (
+                 (
+                     MtsThermostatClimate.HVACAction.HEATING
+-                    if self.hvac_mode == MtsThermostatClimate.HVACMode.HEAT
++                    if physical_hvac_mode == MtsThermostatClimate.HVACMode.HEAT
+                     else MtsThermostatClimate.HVACAction.COOLING
+                 )
+                 if self._mts_active
+@@ -45,6 +50,19 @@ class Mts200Climate(MtsThermostatClimate):
+             self.hvac_action = MtsThermostatClimate.HVACAction.OFF
+         MtsThermostatClimate.flush_state(self)
+ 
++    async def async_set_hvac_mode(self, hvac_mode: MtsThermostatClimate.HVACMode):
++        if hvac_mode == MtsThermostatClimate.HVACMode.OFF:
++            await self.async_request_onoff(0)
++            return
++        if hvac_mode == MtsThermostatClimate.HVACMode.AUTO:
++            # The separate summer-mode switch selects the physical direction.
++            await self.async_request_preset(mc.MTS200_MODE_AUTO)
++            return
++        if self._mts_mode == mc.MTS200_MODE_AUTO:
++            await self.async_request_preset(mc.MTS200_MODE_MANUAL)
++            return
++        await self.async_request_onoff(1)
++
+     async def async_set_temperature(self, /, **kwargs):
+         mode = self._mts_mode
+         if self.SET_TEMP_FORCE_MANUAL_MODE or (mode == mc.MTS200_MODE_AUTO):
+diff --git a/homeassistant/custom_components/meross_lan/devices/thermostat/mts300.py b/homeassistant/custom_components/meross_lan/devices/thermostat/mts300.py
+index 383ef2a..3c78190 100644
+--- a/homeassistant/custom_components/meross_lan/devices/thermostat/mts300.py
++++ b/homeassistant/custom_components/meross_lan/devices/thermostat/mts300.py
+@@ -108,10 +108,8 @@ class Mts300Climate(MtsThermostatClimate):
+     # MtsClimate class attributes
+     SCHEDULE_NS = mn_t.Appliance_Control_Thermostat_ScheduleB
+     # TODO: customize parsing of native payload since we have 2 temperatures
+-    MTS_MODE_TO_PRESET_MAP = {
+-        mc.MTS300_WORK_MANUAL: MtsThermostatClimate.Preset.CUSTOM,
+-        mc.MTS300_WORK_SCHEDULE: MtsThermostatClimate.Preset.AUTO,
+-    }
++    # Schedule is HVAC AUTO; manual operation is HEAT, COOL or HEAT_COOL.
++    MTS_MODE_TO_PRESET_MAP = {}
+ 
+     # Mts300Climate class attributes
+     HVAC_MODE_TO_MODE_MAP = {
+@@ -156,11 +154,13 @@ class Mts300Climate(MtsThermostatClimate):
+ 
+     # HA core entity attributes:
+     _attr_fan_modes = list(FAN_MODE_TO_FAN_SPEED_MAP)
+-    _attr_hvac_modes = list(HVAC_MODE_TO_MODE_MAP)
++    _attr_hvac_modes = [
++        *HVAC_MODE_TO_MODE_MAP,
++        MtsThermostatClimate.HVACMode.AUTO,
++    ]
+     _attr_preset_modes = list(MTS_MODE_TO_PRESET_MAP.values())
+     _attr_supported_features = (
+-        MtsThermostatClimate.ClimateEntityFeature.PRESET_MODE
+-        | MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE
++        MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE
+         | getattr(MtsThermostatClimate.ClimateEntityFeature, "TURN_OFF", 0)
+         | getattr(MtsThermostatClimate.ClimateEntityFeature, "TURN_ON", 0)
+         | MtsThermostatClimate.ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+@@ -241,9 +241,20 @@ class Mts300Climate(MtsThermostatClimate):
+             return self.native_target_temperature_low
+ 
+     async def async_set_hvac_mode(self, hvac_mode: MtsThermostatClimate.HVACMode):
+-        await self.async_request_parse_ex(
+-            {mc.KEY_MODE: self.HVAC_MODE_TO_MODE_MAP[hvac_mode]}
+-        )
++        if hvac_mode == MtsThermostatClimate.HVACMode.AUTO:
++            # Physical mode selects heat/cool; work selects the schedule.
++            await self.async_request_parse_ex(
++                {
++                    mc.KEY_MODE: self._mts_mode or mc.MTS300_MODE_AUTO,
++                    "work": mc.MTS300_WORK_SCHEDULE,
++                }
++            )
++            return
++
++        payload = {mc.KEY_MODE: self.HVAC_MODE_TO_MODE_MAP[hvac_mode]}
++        if hvac_mode != MtsThermostatClimate.HVACMode.OFF:
++            payload["work"] = mc.MTS300_WORK_MANUAL
++        await self.async_request_parse_ex(payload)
+ 
+     async def async_set_temperature(self, **kwargs):
+         format_temp = lambda t: round(t * self.temperature_scale)
+@@ -257,7 +268,7 @@ class Mts300Climate(MtsThermostatClimate):
+         target_temp_high = kwargs.get(self.ATTR_TARGET_TEMP_HIGH)
+ 
+         # Make sure the combination of arguments passed is sane
+-        if target_temp and mode == MtsThermostatClimate.HVACMode.HEAT_COOL:
++        if target_temp and mode == mc.MTS300_MODE_AUTO:
+             raise ValueError(
+                 "set_temperature cannot accept a single temperature parameter in 'heat_cool' mode"
+             )
+@@ -412,6 +423,9 @@ class Mts300Climate(MtsThermostatClimate):
+                     )
+                     self.native_target_temperature = None
+ 
++            if self.is_mts_scheduled():
++                self.hvac_mode = MtsThermostatClimate.HVACMode.AUTO
++
+             self.flush_state()
+         except Exception as e:
+             self.log_exception(self.WARNING, e, "parsing thermostat ModeC", timeout=300)
+diff --git a/homeassistant/custom_components/meross_lan/translations/cs.json b/homeassistant/custom_components/meross_lan/translations/cs.json
+index 129151e..be04ce4 100644
+--- a/homeassistant/custom_components/meross_lan/translations/cs.json
++++ b/homeassistant/custom_components/meross_lan/translations/cs.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Vypnuto",
+                             "custom": "Ruční",
+-                            "comfort": "Komfort (teplo)",
+-                            "sleep": "Spánek (v pohodě)",
+-                            "away": "Pryč (ekonomika)",
++                            "comfort": "Komfort",
++                            "sleep": "Spánek",
++                            "away": "Pryč",
+                             "auto": "Automatický",
+                             "heating": "Topení",
+                             "cooling": "Chlazení",
+diff --git a/homeassistant/custom_components/meross_lan/translations/de.json b/homeassistant/custom_components/meross_lan/translations/de.json
+index b8ece8b..796689f 100644
+--- a/homeassistant/custom_components/meross_lan/translations/de.json
++++ b/homeassistant/custom_components/meross_lan/translations/de.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Aus",
+                             "custom": "Manuell",
+-                            "comfort": "Komfort (wärme)",
+-                            "sleep": "Schlaf (kühl)",
+-                            "away": "Abwesend (wirtschaft)",
++                            "comfort": "Komfort",
++                            "sleep": "Schlaf",
++                            "away": "Abwesend",
+                             "auto": "Automatisch",
+                             "heating": "Heizung",
+                             "cooling": "Kühlung",
+diff --git a/homeassistant/custom_components/meross_lan/translations/en.json b/homeassistant/custom_components/meross_lan/translations/en.json
+index b5bdc35..bed87ac 100644
+--- a/homeassistant/custom_components/meross_lan/translations/en.json
++++ b/homeassistant/custom_components/meross_lan/translations/en.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Off",
+                             "custom": "Manual",
+-                            "comfort": "Comfort (heat)",
+-                            "sleep": "Sleep (cool)",
+-                            "away": "Away (economy)",
++                            "comfort": "Comfort",
++                            "sleep": "Sleep",
++                            "away": "Away",
+                             "auto": "Auto",
+                             "heating": "Heating",
+                             "cooling": "Cooling",
+diff --git a/homeassistant/custom_components/meross_lan/translations/es.json b/homeassistant/custom_components/meross_lan/translations/es.json
+index 49acf69..aa49a5e 100644
+--- a/homeassistant/custom_components/meross_lan/translations/es.json
++++ b/homeassistant/custom_components/meross_lan/translations/es.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Apagado",
+                             "custom": "Manual",
+-                            "comfort": "Confort (calor)",
+-                            "sleep": "Dormir (fresco)",
+-                            "away": "Lejos (económico)",
++                            "comfort": "Confort",
++                            "sleep": "Dormir",
++                            "away": "Lejos",
+                             "auto": "Auto",
+                             "heating": "Calefacción",
+                             "cooling": "Enfriamiento",
+diff --git a/homeassistant/custom_components/meross_lan/translations/fr.json b/homeassistant/custom_components/meross_lan/translations/fr.json
+index 07d97b6..52937e0 100644
+--- a/homeassistant/custom_components/meross_lan/translations/fr.json
++++ b/homeassistant/custom_components/meross_lan/translations/fr.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Désactivé",
+                             "custom": "Manuel",
+-                            "comfort": "Confort (chaleur)",
+-                            "sleep": "Sommeil (froid)",
+-                            "away": "Absent (économique)",
++                            "comfort": "Confort",
++                            "sleep": "Sommeil",
++                            "away": "Absent",
+                             "auto": "Auto",
+                             "heating": "Chauffage",
+                             "cooling": "Refroidissement",
+diff --git a/homeassistant/custom_components/meross_lan/translations/it.json b/homeassistant/custom_components/meross_lan/translations/it.json
+index 499d578..c362b85 100644
+--- a/homeassistant/custom_components/meross_lan/translations/it.json
++++ b/homeassistant/custom_components/meross_lan/translations/it.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Spento",
+                             "custom": "Manuale",
+-                            "comfort": "Comfort (caldo)",
+-                            "sleep": "Notturno (fresco)",
+-                            "away": "Fuori casa (eco)",
++                            "comfort": "Comfort",
++                            "sleep": "Notturno",
++                            "away": "Fuori casa",
+                             "auto": "Auto",
+                             "heating": "Riscaldamento",
+                             "cooling": "Raffreddamento",
+diff --git a/homeassistant/custom_components/meross_lan/translations/ja.json b/homeassistant/custom_components/meross_lan/translations/ja.json
+index 3d1094d..244f44c 100644
+--- a/homeassistant/custom_components/meross_lan/translations/ja.json
++++ b/homeassistant/custom_components/meross_lan/translations/ja.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "オフ",
+                             "custom": "マニュアル",
+-                            "comfort": "快適（熱）",
+-                            "sleep": "スリープ（クール）",
+-                            "away": "アウェイ（エコノミー）",
++                            "comfort": "快適",
++                            "sleep": "スリープ",
++                            "away": "アウェイ",
+                             "auto": "自動",
+                             "heating": "暖房",
+                             "cooling": "冷却",
+diff --git a/homeassistant/custom_components/meross_lan/translations/pl.json b/homeassistant/custom_components/meross_lan/translations/pl.json
+index 100bc7c..fdc7987 100644
+--- a/homeassistant/custom_components/meross_lan/translations/pl.json
++++ b/homeassistant/custom_components/meross_lan/translations/pl.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Wyłączony",
+                             "custom": "Ręczny",
+-                            "comfort": "Komfort (ciepło)",
+-                            "sleep": "Sen (chłodno)",
+-                            "away": "Poza domem (ekonomia)",
++                            "comfort": "Komfort",
++                            "sleep": "Sen",
++                            "away": "Poza domem",
+                             "auto": "Auto",
+                             "heating": "Grzanie",
+                             "cooling": "Chłodzenie",
+diff --git a/homeassistant/custom_components/meross_lan/translations/sk.json b/homeassistant/custom_components/meross_lan/translations/sk.json
+index 6229308..30fde38 100644
+--- a/homeassistant/custom_components/meross_lan/translations/sk.json
++++ b/homeassistant/custom_components/meross_lan/translations/sk.json
+@@ -7,9 +7,9 @@
+                         "state": {
+                             "off": "Vypnuté",
+                             "custom": "Manuálny",
+-                            "comfort": "Komfort (teplo)",
+-                            "sleep": "Spánok (chlad)",
+-                            "away": "Mimo domu (úsporný)",
++                            "comfort": "Komfort",
++                            "sleep": "Spánok",
++                            "away": "Mimo domu",
+                             "auto": "Automatický",
+                             "heating": "Vykurovanie",
+                             "cooling": "Chladenie",

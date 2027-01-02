@@ -25,7 +25,7 @@ version = "1.4.0"
 
 [vendored."homeassistant/custom_components/meross_lan"]
 from = "github-releases"
-repo = "nilvanis/meross_lan"
+repo = "krahabb/meross_lan"
 version = "v6.0.3"
 
 [vendored."homeassistant/custom_components/prusa_connect"]
