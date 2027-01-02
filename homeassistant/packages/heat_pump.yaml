@@ -79,6 +79,40 @@ sensor:
     max_sub_interval:
       minutes: 5
 
+# Alert Grego's phone when the pump stops answering, then every morning while
+# it lasts. It watches the outdoor temperature because midea_read.py opens a
+# new connection every minute. On 2026-12-30 the controller's WiFi module hung,
+# and the integration kept showing old values for 7 hours.
+automation:
+  - id: heat_pump_not_answering_alert
+    alias: Alert when the heat pump stops answering
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.heat_pump_outdoor_temperature
+        to: [unknown, unavailable]
+        for:
+          minutes: 10
+      - trigger: time
+        at: "09:00:00"
+    conditions:
+      - condition: state
+        entity_id: sensor.heat_pump_outdoor_temperature
+        state: [unknown, unavailable]
+        for:
+          minutes: 10
+    actions:
+      - action: notify.send_message
+        target:
+          entity_id: notify.pixel_8
+        data:
+          title: The heat pump is not answering
+          message: >-
+            HA can't read or control it, and the values on the dashboard can be
+            old. The pump usually keeps running with its last settings. If it
+            doesn't come back, cut the wall controller's power for a minute,
+            then reload the Midea integration.
+
 # Follows the 2 s grid reading: see the recorder note in packages/energy.yaml.
 recorder:
   exclude:

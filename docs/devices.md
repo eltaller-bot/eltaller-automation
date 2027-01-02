@@ -798,6 +798,10 @@ A Midea M-Thermal heat pump with a **KJRH-120F** wired controller (model code
   - If HA loses the pump after a power cut, run `docker restart
     heat-pump-gate` on the NAS: that opens a window. Then reload the
     integration.
+  - If that doesn't help, the module may be hung: it accepts HA's key and then
+    answers nothing. This happened from 2026-12-30 to 2027-01-02. A new window
+    and 3 minutes without HA did not help. Cut the controller's power for a
+    minute, then reload the integration.
   - The SmartHome app does not work, except during a window.
   - A way without any cloud is parked: see "Local control without the
     cloud" below.
@@ -827,6 +831,9 @@ A Midea M-Thermal heat pump with a **KJRH-120F** wired controller (model code
 - `packages/heat_pump.yaml` also has `sensor.heat_pump_energy` for the Energy
   dashboard, and `sensor.rest_of_house_power`: the house without the car and
   the heat pump.
+- Phone alert: `heat_pump_not_answering_alert` (in `packages/heat_pump.yaml`)
+  alerts Grego's phone when the pump doesn't answer for 10 minutes, then every
+  morning at 09:00 while it lasts.
 - It can become the second large load that the energy limiter sheds.
 
 Pair it again:
