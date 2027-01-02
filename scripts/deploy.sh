@@ -141,7 +141,7 @@ wait_for_ha() {
     sleep 5
   done
   echo "Home Assistant did not come up within 5 minutes:" >&2
-  nas "$DOCKER logs --tail 60 homeassistant" >&2
+  nas "timeout 30 $DOCKER logs --tail 60 homeassistant" >&2
   return 1
 }
 log "waiting for Home Assistant"
@@ -182,10 +182,16 @@ voice_args=(--deploy)
 [[ $force == 1 ]] && voice_args+=(--force)
 scripts/voice-sync.sh "${voice_args[@]}"
 
-# Reading the log can hang (2027-01-02), and the next deploy waits for this one.
-ha_log="$(nas "timeout 30 $DOCKER logs --since 5m homeassistant 2>&1")" ||
-  echo "warning: Home Assistant's log could not be read, so nobody checked it for errors."
-errors="$(grep -E "ERROR|Invalid config" <<<"$ha_log" | tail -20 || true)"
+# HA's own log file, which starts again with each start of HA. `docker logs` can
+# hang on the NAS (2027-01-02), and the next deploy waits for this one.
+errors="$(nas "timeout 30 $DOCKER exec -i homeassistant sh -s" <<'SH'
+set -e
+since="$(date -d "@$(($(date +%s) - 300))" '+%Y-%m-%d %H:%M:%S')"
+awk -v since="$since" '/^[0-9]/ && substr($0, 1, 19) >= since && /ERROR|Invalid config/' \
+  /config/home-assistant.log
+SH
+)" || echo "warning: Home Assistant's log could not be read, so nobody checked it for errors."
+errors="$(tail -n 20 <<<"$errors")"
 if [[ -n "$errors" ]]; then
   echo "warning: Home Assistant logged errors in the last 5 minutes:"
   echo "$errors"
