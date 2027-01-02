@@ -31,9 +31,12 @@ it starts.
 - **Topics.** Each topic of the group is a separate conversation, and the agent
   knows its name. `/new` there affects only that topic. A job can send its news
   to a topic: ask for the job there, or name the topic. If someone deletes the
-  topic, the news goes to General. The agent can create topics, if the bot is an
-  admin of the group with the right to manage topics. To say how the agent must behave in a topic,
-  tell it there, and it remembers.
+  topic, the news goes to General. The agent can create topics,
+  and change their names and icons, if the bot is an admin of the group with the
+  right to manage topics. It can't delete one, because that deletes its messages
+  too. Telegram gives bots no list of topics: the agent learns about one when
+  someone writes in it. To say how the agent must behave in a topic, tell it
+  there, and it remembers.
 - **Voice messages.** Soniox turns them into text, in its EU region. The agent
   then deletes the recording there. It always answers in text.
 - **Photos.** The core saves them in `.cache/photos` in the workspace, for 30

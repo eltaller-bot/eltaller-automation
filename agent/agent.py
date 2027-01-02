@@ -249,13 +249,36 @@ class Telegram:
             self.topics[topic] = name
             self.topics.save()
 
-    async def create(self, name: str) -> str:
+    async def create(self, name: str, emoji: str) -> str:
         """Create a topic in the group. The bot must be an admin that can manage topics."""
-        new = await self.call("createForumTopic", **self.address("group"), name=name)
+        new = await self.call("createForumTopic", **self.address("group"), name=name, icon_custom_emoji_id=await self.icon(emoji))
         topic = f"group/{new['message_thread_id']}"
         self.topics[topic] = new["name"]
         self.topics.save()
         return topic
+
+    async def edit(self, topic: str, name: str = "", emoji: str = "") -> str:
+        """Change a topic's name, its icon or both."""
+        if not re.fullmatch(r"group/\d+", topic):
+            raise RuntimeError("topic must be like group/12")
+        new = {"name": name} if name else {}
+        if emoji:
+            new["icon_custom_emoji_id"] = await self.icon(emoji)
+        if not new:
+            raise RuntimeError("give a name, an emoji or both")
+        await self.call("editForumTopic", **self.address(topic), **new)
+        if name:
+            self.topics[topic] = name
+            self.topics.save()
+        return f"{topic} changed"
+
+    async def icon(self, emoji: str) -> str:
+        """Telegram's id of an emoji. It allows only some as the icon of a topic."""
+        plain = lambda text: text.replace("\ufe0f", "")  # the same emoji can come with or without it
+        icons = {plain(s["emoji"]): s["custom_emoji_id"] for s in await self.call("getForumTopicIconStickers") if s.get("emoji")}
+        if plain(emoji) not in icons:
+            raise RuntimeError(f"Telegram doesn't allow this icon. Use one of {' '.join(icons)}")
+        return icons[plain(emoji)]
 
     @staticmethod
     def photos(message: dict) -> list[tuple[str, str]]:
@@ -332,14 +355,23 @@ class Agent:
     def tools(self):
         """What Claude can do only through the core, which has the bot's token."""
 
-        @tool("create_topic", "Create a topic in the Telegram group. Returns its chat, such as group/12.", {"name": str})
-        async def create_topic(args: dict) -> dict:
+        async def result(work: Awaitable[str]) -> dict:
             try:
-                return {"content": [{"type": "text", "text": await self.telegram.create(args["name"])}]}
+                return {"content": [{"type": "text", "text": await work}]}
             except (TimeoutError, RuntimeError) as e:
                 return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "is_error": True}
 
-        return create_sdk_mcp_server("telegram", tools=[create_topic])
+        @tool("create_topic", "Create a topic in the Telegram group, with an emoji as its icon. Returns its chat, such as group/12.",
+              {"name": str, "emoji": str})
+        async def create_topic(args: dict) -> dict:
+            return await result(self.telegram.create(args["name"], args["emoji"]))
+
+        @tool("edit_topic", "Change the name, the icon (an emoji) or both of a topic in the Telegram group, such as group/12.",
+              {"type": "object", "properties": {k: {"type": "string"} for k in ("topic", "name", "emoji")}, "required": ["topic"]})
+        async def edit_topic(args: dict) -> dict:
+            return await result(self.telegram.edit(**args))
+
+        return create_sdk_mcp_server("telegram", tools=[create_topic, edit_topic])
 
     async def claude(self, prompt: str, model: str = "opus", session: str | None = None) -> tuple[str, str]:
         """Run one turn. Returns Claude's answer and the session, which a later
@@ -349,7 +381,7 @@ class Agent:
             effort=EFFORT,
             system_prompt=(Path(__file__).parent / "prompt.md").read_text(),
             tools=[*TOOLS, "Skill"],
-            allowed_tools=[*TOOLS, "mcp__telegram__create_topic"],
+            allowed_tools=[*TOOLS, "mcp__telegram__create_topic", "mcp__telegram__edit_topic"],
             mcp_servers={"telegram": self.tools()},
             skills="all",
             permission_mode="dontAsk",  # deny anything not allowed above
