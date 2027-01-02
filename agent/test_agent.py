@@ -23,7 +23,7 @@ W = a.WORKSPACE
 class FakeTelegram(a.Telegram):
     def __init__(self):
         super().__init__("token", 7, -5)
-        self.sent, self.updates, self.to, self.threads = [], [], [], []
+        self.sent, self.updates, self.to, self.threads, self.icons = [], [], [], [], []
 
     async def call(self, method, **data):
         if method == "sendMessage":
@@ -35,7 +35,13 @@ class FakeTelegram(a.Telegram):
         if method == "createForumTopic":
             if data["name"] == "no rights":
                 raise RuntimeError("Telegram createForumTopic: Bad Request: not enough rights to create a topic")
+            self.icons.append(data["icon_custom_emoji_id"])
             return {"message_thread_id": 14, "name": data["name"]}
+        if method == "editForumTopic":
+            self.icons.append(data.get("icon_custom_emoji_id"))
+            return True
+        if method == "getForumTopicIconStickers":
+            return [{"emoji": "🏠", "custom_emoji_id": "1"}, {"emoji": "🛠️", "custom_emoji_id": "2"}, {"custom_emoji_id": "3"}]
         if method == "getUpdates":
             if not self.updates:
                 await asyncio.sleep(3600)
@@ -317,17 +323,25 @@ async def test_topics():
     assert agent.telegram.threads == [12, 13, 12, None] and agent.telegram.sent[-1] == "[gone] news"
 
 
-async def test_create_topic():
+async def test_create_and_edit_topics():
     agent, real = fresh(), a.create_sdk_mcp_server
     a.create_sdk_mcp_server = lambda name, tools: tools
-    [create_topic] = agent.tools()
+    create_topic, edit_topic = agent.tools()
     a.create_sdk_mcp_server = real
-    result = await create_topic.handler({"name": "Bikes"})
+    result = await create_topic.handler({"name": "Bikes", "emoji": "🛠"})
     assert result == {"content": [{"type": "text", "text": "group/14"}]}
     assert FakeTelegram().topics == {"group/14": "Bikes"}  # also after a restart
-    result = await create_topic.handler({"name": "no rights"})
+    result = await create_topic.handler({"name": "Cats", "emoji": "🦖"})
+    assert result["is_error"] and "🏠" in result["content"][0]["text"]
+    result = await create_topic.handler({"name": "no rights", "emoji": "🏠"})
     assert result["is_error"] and "not enough rights" in result["content"][0]["text"]
     assert agent.telegram.topics == {"group/14": "Bikes"}
+    assert "is_error" not in await edit_topic.handler({"topic": "group/14", "emoji": "🏠"})
+    assert agent.telegram.topics == {"group/14": "Bikes"}
+    assert "is_error" not in await edit_topic.handler({"topic": "group/14", "name": "Home"})
+    assert FakeTelegram().topics == {"group/14": "Home"} and agent.telegram.icons == ["2", "1", None]
+    for wrong in ({"topic": "private", "name": "x"}, {"topic": "group/14"}):
+        assert (await edit_topic.handler(wrong))["is_error"]
 
 
 async def test_voice_message():
