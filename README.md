@@ -95,7 +95,9 @@ A change reaches the NAS through a pull request:
 2. The owner merges it into `main`.
 3. The `deployer` service on the NAS sees the new commit within 2 minutes. It
    waits for the checks of `main` to pass, and runs `scripts/deploy.sh`.
-4. Telegram gets the result.
+4. The result goes to a topic of the agent's Telegram group
+   (`TELEGRAM_DEPLOY_TOPIC` in `config/variables.env`), or to the owner if that
+   fails.
 
 The deploy starts at once, and restarts HA if its config changed. A commit that
 changes nothing on the NAS, such as one in `docs/`, starts no deploy.

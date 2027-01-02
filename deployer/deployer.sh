@@ -21,12 +21,22 @@ REPO=Thunkar/eltaller-automation
 RUN=eltaller-deploy
 cd "$HOME" || exit 1
 
+# send <text> <field=value of the chat> ...
 # The bot's token is part of the URL, so it goes in through stdin.
+send() {
+  local fields=(--form-string "text=$1") field
+  for field in "${@:2}"; do fields+=(--form-string "$field"); done
+  curl -fsS -m 30 --retry 5 --retry-all-errors -o /dev/null -K - "${fields[@]}" \
+    <<<"url = \"https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage\""
+}
+
+# To the topic of the agent's group, or to the owner if that fails: someone may
+# have deleted the topic.
 notify() {
-  curl -fsS -m 30 --retry 5 --retry-all-errors -o /dev/null -K - \
-    --form-string "chat_id=$TELEGRAM_CHAT_ID" --form-string "text=$1" \
-    <<<"url = \"https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage\"" ||
-    echo "could not reach Telegram: $1" >&2
+  if [[ -n "${TELEGRAM_GROUP_ID:-}" && -n "${TELEGRAM_DEPLOY_TOPIC:-}" ]]; then
+    send "$1" "chat_id=$TELEGRAM_GROUP_ID" "message_thread_id=$TELEGRAM_DEPLOY_TOPIC" && return
+  fi
+  send "$1" "chat_id=$TELEGRAM_CHAT_ID" || echo "could not reach Telegram: $1" >&2
 }
 
 # The result of the Validate workflow for a commit: success, failure, …
@@ -70,7 +80,8 @@ look() {
   if ! { docker build -q -t $RUN repo/deployer &&
     docker run -d --name $RUN --volumes-from deployer --user "$(id -u):$(id -g)" --group-add "$NAS_DOCKER_GID" \
       --cap-drop ALL --security-opt no-new-privileges:true \
-      -e HOME -e TMPDIR -e TZ -e NAS_STACK_DIR -e TELEGRAM_BOT_TOKEN -e TELEGRAM_CHAT_ID $RUN run "$sha"; }; then
+      -e HOME -e TMPDIR -e TZ -e NAS_STACK_DIR -e TELEGRAM_BOT_TOKEN -e TELEGRAM_CHAT_ID \
+      -e TELEGRAM_GROUP_ID -e TELEGRAM_DEPLOY_TOPIC $RUN run "$sha"; }; then
     echo "$sha" >done
     notify "The deploy of $short could not start. See: docker logs deployer"
   fi

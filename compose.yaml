@@ -950,6 +950,8 @@ services:
       NAS_DOCKER_GID: ${NAS_DOCKER_GID:?}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?}
+      TELEGRAM_GROUP_ID: ${TELEGRAM_GROUP_ID:?}
+      TELEGRAM_DEPLOY_TOPIC: ${TELEGRAM_DEPLOY_TOPIC:?}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # The NAS's own client. Another version of Compose could recreate every
