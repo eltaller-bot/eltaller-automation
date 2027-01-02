@@ -23,10 +23,13 @@ W = a.WORKSPACE
 class FakeTelegram(a.Telegram):
     def __init__(self):
         super().__init__("token", 7, -5)
-        self.sent, self.updates, self.to = [], [], []
+        self.sent, self.updates, self.to, self.threads = [], [], [], []
 
     async def call(self, method, **data):
         if method == "sendMessage":
+            if data.get("message_thread_id") == 99:
+                raise RuntimeError("Telegram sendMessage: Bad Request: message thread not found")
+            self.threads.append(data.get("message_thread_id"))
             self.sent.append(data["text"])
             self.to.append(data["chat_id"])
         if method == "getUpdates":
@@ -265,6 +268,49 @@ async def test_group():
     agent.answer = RuntimeError("limit reached")
     await chat(agent, group("six"))
     assert agent.telegram.sent[-2:] == ["answer", "That failed: limit reached"]
+
+
+async def test_topics():
+    agent = fresh()
+    leo, created = {"id": 8, "first_name": "Leo"}, {"forum_topic_created": {"name": "Deals"}}
+
+    async def send(topic, **message):
+        where = {"message_thread_id": topic, "is_topic_message": True} if topic else {}
+        got = []
+
+        async def receive(message):
+            got.append(message)
+
+        await agent.telegram.sort({"from": leo, "chat": {"id": -5}, **where, **message}, receive)
+        await chat(agent, *got)
+
+    await send(12, text="hi", reply_to_message=created)
+    await send(12, text="why?", reply_to_message={"from": leo, "text": "hi"})
+    await send(None, text="hi", message_thread_id=3)  # a reply in General has a thread too
+    await send(12, forum_topic_edited={"name": "Offers"})
+    await send(12, forum_topic_edited={"icon_custom_emoji_id": "x"})
+    await send(12, text="hi", reply_to_message=created)
+    await send(13, text="hi")
+    assert [p[0] for p in agent.prompts] == [
+        '[group/12 "Deals"] Leo: hi', '[group/12 "Deals"] Leo: (reply to Leo\'s message: "hi") why?', "[group] Leo: hi",
+        '[group/12 "Offers"] Leo: hi', "[group/13] Leo: hi",
+    ]
+    assert agent.telegram.threads == [12, 12, None, 12, 13] and set(agent.telegram.to) == {-5}
+    assert set(agent.state["sessions"]) == {"group", "group/12", "group/13"}
+    assert FakeTelegram().topics == {"group/12": "Offers"}  # after a restart
+    await send(12, text="/new")
+    assert set(agent.state["sessions"]) == {"group", "group/13"}
+    agent.answer = "NOTHING"
+    await send(12, text="dinner at 9?")
+    assert len(agent.telegram.sent) == 6
+    # A job's news goes to its topic, which then knows it. Without the topic, to General.
+    agent.answer, agent.telegram.threads = "answer", []
+    await due(agent, job("price", 'schedule = "0 * * * *"\nchat = "group/12"', check="echo it costs 10"))
+    await send(13, text="hi")
+    await send(12, text="buy?")
+    assert "[price]" not in agent.prompts[-2][0] and "[price] it costs 10" in agent.prompts[-1][0]
+    await due(agent, job("gone", 'schedule = "0 * * * *"\nchat = "group/99"', check="echo news"))
+    assert agent.telegram.threads == [12, 13, 12, None] and agent.telegram.sent[-1] == "[gone] news"
 
 
 async def test_voice_message():

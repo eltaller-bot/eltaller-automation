@@ -21,13 +21,18 @@ it starts.
 
 - **Chats.** Each chat is one long conversation, which survives a restart. `/new`
   starts another one and keeps the memory, skills and jobs. `/stop` stops what
-  runs now, and a turn that hangs stops after 2 hours. Messages wait for the
-  turn before them, also those of the other chat. Both chats share the memory,
-  skills and jobs. Its instructions say not to repeat private things in the
+  runs now, in any chat, and a turn that hangs stops after 2 hours. Messages wait
+  for the turn before them, also those of other chats. All chats share the
+  memory, skills and jobs. Its instructions say not to repeat private things in the
   group, but nothing enforces that.
 - **The group.** Every member can use the agent. It reads each message, and stays
   silent when the message is not for it. So each message there uses a little of
   the subscription.
+- **Topics.** Each topic of the group is a separate conversation, and the agent
+  knows its name. `/new` there affects only that topic. A job can send its news
+  to a topic: ask for the job there, or name the topic. If someone deletes the
+  topic, the news goes to General. To say how the agent must behave in a topic,
+  tell it there, and it remembers.
 - **Voice messages.** Soniox turns them into text, in its EU region. The agent
   then deletes the recording there. It always answers in text.
 - **Photos.** The core saves them in `.cache/photos` in the workspace, for 30
@@ -93,7 +98,9 @@ It answers only the Telegram account in `telegram-bot/chat-id` and the group in
 7. Send a message in the group, and get the group's id, a negative number:
    `curl https://api.telegram.org/bot<token>/getUpdates`. This shows nothing while
    the agent runs, because the agent reads the messages first. If Telegram
-   changes the id later, the agent tells the owner the new one.
+   changes the id later, the agent tells the owner the new one. Telegram does
+   this when you turn on topics, and the new id starts with `-100`. Put it in
+   1Password and run `scripts/push-secrets.sh --deploy`.
 8. Create a GitHub account for the agent, and in it a classic token. It needs at
    least the scopes `public_repo` and `workflow`. A fine-grained token can't open
    pull requests in the repos of another account. Never make the account a

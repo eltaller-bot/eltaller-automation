@@ -23,6 +23,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import time
@@ -60,8 +61,9 @@ log = logging.getLogger("agent")
 
 
 class State(dict):
-    """A dict in .state/state.json: each chat's session, each job's last run,
-    the subscription's limit, and what jobs told each chat since its last message."""
+    """A dict in a file of .state/. state.json has each chat's session, each job's
+    last run, the subscription's limit, and what jobs told each chat since its
+    last message. topics.json has the name of each topic."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -79,7 +81,7 @@ class Job:
     """A folder in jobs/:
 
     job.toml         schedule = "0 9 * * *", or at = 2026-12-31T09:00:00 for once.
-                     Optional: model = "sonnet", chat = "group"
+                     Optional: model = "sonnet", chat = "group" or "group/12"
     check            optional program. It runs first, and its output is the
                      news. No output: nothing happens.
     instructions.md  what Claude does, with the news if there is a check.
@@ -101,8 +103,8 @@ class Job:
             raise ValueError("job.toml needs either schedule or at")
         if job.model not in MODELS:
             raise ValueError(f"model must be one of {', '.join(MODELS)}")
-        if job.chat not in ("private", "group"):
-            raise ValueError("chat must be private or group")
+        if not re.fullmatch(r"private|group(/\d+)?", job.chat):
+            raise ValueError("chat must be private, group or group/<number of the topic>")
         if not (path / "check").exists() and not (path / "instructions.md").exists():
             raise ValueError("needs check, instructions.md or both")
         if job.schedule:
@@ -120,7 +122,7 @@ class Job:
 
 @dataclass
 class Message:
-    chat: str  # "private" or "group"
+    chat: str  # "private", "group" or, in a topic of the group, "group/12"
     sender: str
     text: str
     voice: str | None = None  # Telegram's id of the recording
@@ -132,11 +134,17 @@ class Message:
 
 class Telegram:
     """The bot's two chats: the owner's private one, and a group, where every
-    member can use it. It ignores all others."""
+    member can use it. It ignores all others. Each topic of the group counts as a
+    chat of its own, and "group" is then its General topic."""
 
     def __init__(self, token: str, owner: int, group: int) -> None:
         self.token, self.chats = token, {"private": owner, "group": group}
+        self.topics = State(WORKSPACE / ".state/topics.json")  # "group/12" -> its name
         self.http: aiohttp.ClientSession | None = None
+
+    def address(self, chat: str) -> dict:
+        name, _, topic = chat.partition("/")
+        return {"chat_id": self.chats[name]} | ({"message_thread_id": int(topic)} if topic else {})
 
     async def call(self, method: str, **data):
         if self.http is None:
@@ -167,11 +175,14 @@ class Telegram:
             part, text = text[: cut if cut > 0 else 4000], text[cut if cut > 0 else 4000 :].strip()
             for wait in (5, 30, 120, None):
                 try:
-                    await self.call("sendMessage", chat_id=self.chats[chat], text=part)
+                    await self.call("sendMessage", **self.address(chat), text=part)
                     break
                 except (aiohttp.ClientError, TimeoutError, RuntimeError) as e:
                     if wait is None:
                         raise
+                    if "thread not found" in str(e):  # someone deleted the topic
+                        chat = chat.partition("/")[0]
+                        continue
                     log.warning("could not send: %s", type(e).__name__)
                     await asyncio.sleep(wait)
 
@@ -182,7 +193,7 @@ class Telegram:
         async def loop():
             while True:
                 with contextlib.suppress(aiohttp.ClientError, TimeoutError, RuntimeError):
-                    await self.call("sendChatAction", chat_id=self.chats[chat], action="typing")
+                    await self.call("sendChatAction", **self.address(chat), action="typing")
                 await asyncio.sleep(5)
 
         task = asyncio.create_task(loop())
@@ -210,6 +221,9 @@ class Telegram:
     async def sort(self, message: dict, receive: Callable[[Message], Awaitable[None]]) -> None:
         sender, chat_id = message.get("from") or {}, (message.get("chat") or {}).get("id")
         chat = next((name for name, id in self.chats.items() if id == chat_id), None)
+        if chat == "group" and message.get("is_topic_message"):
+            chat = f"group/{message['message_thread_id']}"
+            self.learn(chat, message)
         recording, photos = message.get("voice") or message.get("audio"), self.photos(message)
         text = message.get("text") or message.get("caption") or ""
         if chat is None:
@@ -224,6 +238,17 @@ class Telegram:
         elif chat == "private" or text:  # not each sticker in the group, or notice that someone joined
             await self.send("I can only read text, voice messages and photos.", chat)
 
+    def learn(self, topic: str, message: dict) -> None:
+        """Keep the topic's name. Telegram tells it when someone creates or renames
+        the topic. A message that replies to nothing also has the first name,
+        because Telegram makes it a reply to the notice of the new topic."""
+        first = (message.get("reply_to_message") or {}).get("forum_topic_created") or {}
+        new = message.get("forum_topic_created") or message.get("forum_topic_edited") or {}
+        name = new.get("name") or self.topics.get(topic) or first.get("name")
+        if name != self.topics.get(topic):
+            self.topics[topic] = name
+            self.topics.save()
+
     @staticmethod
     def photos(message: dict) -> list[tuple[str, str]]:
         """The photo in a message, also one that was sent as a file."""
@@ -237,7 +262,10 @@ class Telegram:
     def answered(self, message: dict, chat: str) -> Message | None:
         """The message that this one replies to. Its sender is "" for the bot."""
         elsewhere = message.get("external_reply")  # a message in another chat
-        if not (old := message.get("reply_to_message") or elsewhere):
+        old = message.get("reply_to_message") or {}
+        if "forum_topic_created" in old:  # not a real reply (see learn)
+            old = {}
+        if not (old := old or elsewhere):
             return None
         sender, recording = old.get("from") or {}, old.get("voice") or old.get("audio")
         name = "" if sender.get("is_bot") else sender.get("first_name", "someone")
@@ -368,7 +396,7 @@ class Agent:
             await self.messages.put(message)
 
     async def chat(self) -> None:
-        """Answer the messages in order. Each chat is one long conversation."""
+        """Answer the messages in order. Each chat, and each topic, is one long conversation."""
         while True:
             message = await self.messages.get()
             if message.album:
@@ -384,10 +412,10 @@ class Agent:
                 log.exception("a chat turn failed")
                 self.state["told"][message.chat] = told + self.state["told"].get(message.chat, [])
                 answer = f"That failed: {e}"
-                if message.chat == "group":  # most messages there may not be for the agent
+                if message.chat != "private":  # most messages there may not be for the agent
                     answer, self.failure = SILENCE if answer == self.failure else answer, answer
             self.state.save()
-            if message.chat != "group" or answer.strip(" .") != SILENCE:
+            if message.chat == "private" or answer.strip(" .") != SILENCE:
                 await self.say(answer or "Done.", message.chat)
 
     async def reply(self, message: Message, told: list[str]) -> str:
@@ -403,8 +431,10 @@ class Agent:
             whose = "a forwarded message" if old.forwarded else f"{old.sender}'s message" if old.sender else "your message"
             # As JSON, so that the quoted text can't look like the end of the quote.
             text = f"(reply to {whose}: {json.dumps(quoted, ensure_ascii=False)}) {text}"
-        if message.chat == "group":
-            text = f"[group] {message.sender}: {text}"
+        if message.chat != "private":
+            name = self.telegram.topics.get(message.chat)
+            where = f"{message.chat} {json.dumps(name, ensure_ascii=False)}" if name else message.chat
+            text = f"[{where}] {message.sender}: {text}"
         if told:
             text = "Your jobs told this chat since its last message:\n\n" + "\n\n".join(told) + f"\n\nThe message:\n{text}"
         sessions = self.state.setdefault("sessions", {})
