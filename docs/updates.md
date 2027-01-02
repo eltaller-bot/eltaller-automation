@@ -86,6 +86,9 @@ can't stop a deploy.
 
 - **Alpine packages** in our own images have no pinned version. They change
   only when the image is built again without the cache.
+- **The packages of `scripts/voice-sync.py`** are not in Renovate's report. Its
+  lock file keeps them as they are. To update them, run
+  `uv lock --upgrade --script scripts/voice-sync.py`.
 - **DSM's packages** are compared with Synology's Package Center only. Its
   Tailscale is often older than Tailscale's own release.
 - **The Echos'** own entities always say that they are up to date, because their

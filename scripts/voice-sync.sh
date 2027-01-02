@@ -10,10 +10,12 @@
 #
 # Uses HA_TOKEN, MUSIC_ASSISTANT_HA_TOKEN and, to change a Music Assistant
 # player, MUSIC_ASSISTANT_USERNAME and MUSIC_ASSISTANT_PASSWORD
-# (scripts/lib/env.sh). Needs uv, which installs the script's packages.
+# (scripts/lib/env.sh). Needs uv, which installs the script's packages: only the
+# versions and checksums in voice-sync.py.lock. After changing the packages in
+# voice-sync.py, run: uv lock --script scripts/voice-sync.py
 set -euo pipefail
 source "$(dirname "$0")/lib/env.sh"
 cd "$(dirname "$0")/.."
 export NAS_HOST NAS_SSH_USER NAS_DOCKER_DIR HA_TOKEN MUSIC_ASSISTANT_HA_TOKEN
 export MUSIC_ASSISTANT_USERNAME MUSIC_ASSISTANT_PASSWORD
-exec uv run --quiet --script scripts/voice-sync.py "$@"
+exec uv run --quiet --locked --script scripts/voice-sync.py "$@"

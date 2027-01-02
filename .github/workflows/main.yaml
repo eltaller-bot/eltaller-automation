@@ -112,6 +112,8 @@ jobs:
       # The classic builder, as on the NAS.
       - run: DOCKER_BUILDKIT=0 docker build -t deployer deployer
       - run: docker run --rm --entrypoint bash deployer -n /deployer.sh
+      # The deploy refuses a lock that doesn't fit the script's packages.
+      - run: docker run --rm -v "$PWD/scripts:/scripts:ro" --entrypoint uv deployer lock --check --script /scripts/voice-sync.py
 
   terraform:
     name: Validate Terraform
