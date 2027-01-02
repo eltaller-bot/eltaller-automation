@@ -465,8 +465,9 @@ control.
     after an off and on cycle.
   - HA reaches that API through `meross_lan`, vendored in
     `homeassistant/custom_components/meross_lan` from
-    [nilvanis/meross_lan](https://github.com/nilvanis/meross_lan), unchanged.
-    That fork adds the Summer mode switch.
+    [krahabb/meross_lan](https://github.com/krahabb/meross_lan), with the changes
+    of a fork that no longer exists (`config/patches/meross_lan.patch`). They add
+    the *Auto* mode, which follows the thermostat's own schedule.
   - In HA since 2026-12-06 as device "Thermostat attic" (Attic area):
     `climate.thermostat_attic` (off, auto and the season the switch
     selects, with the relay as its action), `switch.thermostat_attic_summer_mode`

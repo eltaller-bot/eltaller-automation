@@ -44,7 +44,8 @@ jobs:
             [[ $try == 1 ]] || sleep 60
             scripts/updates-lookup.sh "$RUNNER_TEMP/renovate.json"
             scripts/updates-report.py "$RUNNER_TEMP/renovate.json" >"$RUNNER_TEMP/updates.json"
-            jq -e '.problems | length == 0' "$RUNNER_TEMP/updates.json" >/dev/null && break
+            # Not `jq && break`: after the last try, its exit code would stop the job here.
+            if jq -e '.problems | length == 0' "$RUNNER_TEMP/updates.json" >/dev/null; then break; fi
           done
       # One commit without history, replaced every time.
       - name: Publish it
