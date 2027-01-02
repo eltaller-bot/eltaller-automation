@@ -182,7 +182,10 @@ voice_args=(--deploy)
 [[ $force == 1 ]] && voice_args+=(--force)
 scripts/voice-sync.sh "${voice_args[@]}"
 
-errors="$(nas "$DOCKER logs --since 5m homeassistant 2>&1" | grep -E "ERROR|Invalid config" | tail -20 || true)"
+# Reading the log can hang (2027-01-02), and the next deploy waits for this one.
+ha_log="$(nas "timeout 30 $DOCKER logs --since 5m homeassistant 2>&1")" ||
+  echo "warning: Home Assistant's log could not be read, so nobody checked it for errors."
+errors="$(grep -E "ERROR|Invalid config" <<<"$ha_log" | tail -20 || true)"
 if [[ -n "$errors" ]]; then
   echo "warning: Home Assistant logged errors in the last 5 minutes:"
   echo "$errors"
