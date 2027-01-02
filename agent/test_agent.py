@@ -32,6 +32,10 @@ class FakeTelegram(a.Telegram):
             self.threads.append(data.get("message_thread_id"))
             self.sent.append(data["text"])
             self.to.append(data["chat_id"])
+        if method == "createForumTopic":
+            if data["name"] == "no rights":
+                raise RuntimeError("Telegram createForumTopic: Bad Request: not enough rights to create a topic")
+            return {"message_thread_id": 14, "name": data["name"]}
         if method == "getUpdates":
             if not self.updates:
                 await asyncio.sleep(3600)
@@ -311,6 +315,19 @@ async def test_topics():
     assert "[price]" not in agent.prompts[-2][0] and "[price] it costs 10" in agent.prompts[-1][0]
     await due(agent, job("gone", 'schedule = "0 * * * *"\nchat = "group/99"', check="echo news"))
     assert agent.telegram.threads == [12, 13, 12, None] and agent.telegram.sent[-1] == "[gone] news"
+
+
+async def test_create_topic():
+    agent, real = fresh(), a.create_sdk_mcp_server
+    a.create_sdk_mcp_server = lambda name, tools: tools
+    [create_topic] = agent.tools()
+    a.create_sdk_mcp_server = real
+    result = await create_topic.handler({"name": "Bikes"})
+    assert result == {"content": [{"type": "text", "text": "group/14"}]}
+    assert FakeTelegram().topics == {"group/14": "Bikes"}  # also after a restart
+    result = await create_topic.handler({"name": "no rights"})
+    assert result["is_error"] and "not enough rights" in result["content"][0]["text"]
+    assert agent.telegram.topics == {"group/14": "Bikes"}
 
 
 async def test_voice_message():

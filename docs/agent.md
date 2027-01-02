@@ -31,7 +31,8 @@ it starts.
 - **Topics.** Each topic of the group is a separate conversation, and the agent
   knows its name. `/new` there affects only that topic. A job can send its news
   to a topic: ask for the job there, or name the topic. If someone deletes the
-  topic, the news goes to General. To say how the agent must behave in a topic,
+  topic, the news goes to General. The agent can create topics, if the bot is an
+  admin of the group with the right to manage topics. To say how the agent must behave in a topic,
   tell it there, and it remembers.
 - **Voice messages.** Soniox turns them into text, in its EU region. The agent
   then deletes the recording there. It always answers in text.
@@ -95,6 +96,8 @@ It answers only the Telegram account in `telegram-bot/chat-id` and the group in
    mention it.
 6. Create the group and add the bot to it. If it was in the group before step 5,
    remove it and add it again.
+   To use topics, turn them on in the group's settings, and make the bot an admin
+   with only the right to manage topics.
 7. Send a message in the group, and get the group's id, a negative number:
    `curl https://api.telegram.org/bot<token>/getUpdates`. This shows nothing while
    the agent runs, because the agent reads the messages first. If Telegram

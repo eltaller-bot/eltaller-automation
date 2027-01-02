@@ -35,7 +35,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import aiohttp
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, RateLimitEvent, ResultMessage
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, RateLimitEvent, ResultMessage, create_sdk_mcp_server, tool
 from cronsim import CronSim
 
 WORKSPACE = Path(os.environ.get("WORKSPACE", "/workspace"))
@@ -249,6 +249,14 @@ class Telegram:
             self.topics[topic] = name
             self.topics.save()
 
+    async def create(self, name: str) -> str:
+        """Create a topic in the group. The bot must be an admin that can manage topics."""
+        new = await self.call("createForumTopic", **self.address("group"), name=name)
+        topic = f"group/{new['message_thread_id']}"
+        self.topics[topic] = new["name"]
+        self.topics.save()
+        return topic
+
     @staticmethod
     def photos(message: dict) -> list[tuple[str, str]]:
         """The photo in a message, also one that was sent as a file."""
@@ -321,6 +329,18 @@ class Agent:
 
     # --- Claude -----------------------------------------------------------------
 
+    def tools(self):
+        """What Claude can do only through the core, which has the bot's token."""
+
+        @tool("create_topic", "Create a topic in the Telegram group. Returns its chat, such as group/12.", {"name": str})
+        async def create_topic(args: dict) -> dict:
+            try:
+                return {"content": [{"type": "text", "text": await self.telegram.create(args["name"])}]}
+            except (TimeoutError, RuntimeError) as e:
+                return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "is_error": True}
+
+        return create_sdk_mcp_server("telegram", tools=[create_topic])
+
     async def claude(self, prompt: str, model: str = "opus", session: str | None = None) -> tuple[str, str]:
         """Run one turn. Returns Claude's answer and the session, which a later
         turn can continue."""
@@ -329,7 +349,8 @@ class Agent:
             effort=EFFORT,
             system_prompt=(Path(__file__).parent / "prompt.md").read_text(),
             tools=[*TOOLS, "Skill"],
-            allowed_tools=TOOLS,
+            allowed_tools=[*TOOLS, "mcp__telegram__create_topic"],
+            mcp_servers={"telegram": self.tools()},
             skills="all",
             permission_mode="dontAsk",  # deny anything not allowed above
             setting_sources=["project"],  # CLAUDE.md and .claude/skills in the workspace
